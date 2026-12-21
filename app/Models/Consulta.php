@@ -11,7 +11,7 @@ class Consulta extends Model
 
     protected $table = 'consultas';
 
-    /** Columnas reales de la tabla `consultas` (antes listaba fecha_consulta, motivo, diagnostico y observaciones, que no existen). */
+    /** Columnas reales de la tabla consultas */
     protected $fillable = [
         'cita_id',
         'paciente_id',

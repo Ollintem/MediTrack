@@ -14,21 +14,30 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::table('movimientos_inventario', function (Blueprint $table) {
-            $table->decimal('costo_unitario', 12, 2)->nullable()->after('cantidad');
-        });
+        // Si una ejecución anterior falló a la mitad, la columna ya puede existir
+        if (!Schema::hasColumn('movimientos_inventario', 'costo_unitario')) {
+            Schema::table('movimientos_inventario', function (Blueprint $table) {
+                $table->decimal('costo_unitario', 12, 2)->nullable()->after('cantidad');
+            });
+        }
 
-        // Movimientos anteriores: se toma el precio de compra actual del producto (mejor dato disponible)
+        // Movimientos anteriores: se toma el precio de compra actual del producto (mejor dato disponible).
+        // Con subconsulta funciona igual en MySQL y en SQLite.
         DB::table('movimientos_inventario')
-            ->join('productos_inventario', 'productos_inventario.id', '=', 'movimientos_inventario.producto_id')
-            ->whereNull('movimientos_inventario.costo_unitario')
-            ->update(['movimientos_inventario.costo_unitario' => DB::raw('productos_inventario.precio_compra')]);
+            ->whereNull('costo_unitario')
+            ->update([
+                'costo_unitario' => DB::raw(
+                    '(SELECT precio_compra FROM productos_inventario WHERE productos_inventario.id = movimientos_inventario.producto_id)'
+                ),
+            ]);
     }
 
     public function down(): void
     {
-        Schema::table('movimientos_inventario', function (Blueprint $table) {
-            $table->dropColumn('costo_unitario');
-        });
+        if (Schema::hasColumn('movimientos_inventario', 'costo_unitario')) {
+            Schema::table('movimientos_inventario', function (Blueprint $table) {
+                $table->dropColumn('costo_unitario');
+            });
+        }
     }
 };
