@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\MovimientoCaja;
 use App\Models\MovimientoInventario;
 use App\Models\ProductoInventario;
 use App\Models\Paciente;
@@ -30,14 +31,26 @@ class PosController extends Controller
             ->take(30)
             ->get();
 
-        return view('pos.index', compact('productos', 'pacientes', 'ticketsRecientes'));
+        // Sin caja abierta no se pueden generar tickets (la pantalla avisa y generarTicket lo vuelve a revisar)
+        $cajaAbierta = MovimientoCaja::cajaAbierta();
+
+        return view('pos.index', compact('productos', 'pacientes', 'ticketsRecientes', 'cajaAbierta'));
     }
 
     /**
      * Genera un nuevo ticket de venta con 25 minutos de reserva temporal.
+     * Requiere la caja central abierta: si no, nadie podría cobrarlo y las piezas quedarían apartadas.
      */
     public function generarTicket(Request $request)
     {
+        if (!MovimientoCaja::cajaAbierta()) {
+            return response()->json([
+                'status'  => 'error',
+                'codigo'  => 'caja_cerrada',
+                'message' => 'LA CAJA ESTÁ CERRADA. ABRE LA CAJA CENTRAL PARA PODER GENERAR TICKETS.',
+            ], 409);
+        }
+
         $request->validate([
             'paciente_id'        => 'nullable|exists:pacientes,id',
             'carrito'            => 'required|array|min:1',

@@ -6,7 +6,8 @@
     PUNTO DE VENTA (mostrador de farmacia) · prefijo ps-
     Catálogo con la caja 3D de cada producto (MTCaja del layout), el pedido como ticket térmico que se va imprimiendo
     y la franja de pedidos pagados por entregar. Flujo: el POS genera el ticket (aparta existencias 25 min),
-    caja central lo cobra y aquí se entrega (único punto donde baja el stock físico). Rutas y PosController sin cambios.
+    caja central lo cobra y aquí se entrega (único punto donde baja el stock físico).
+    Con la caja central cerrada no se generan tickets (sí se entregan los ya pagados).
 --}}
 
 @section('content')
@@ -40,12 +41,14 @@
             'vender'   => auth()->user()->tienePermiso('POS', 'crear'),
             'entregar' => auth()->user()->tienePermiso('POS', 'editar'),
         ],
+        'cajaAbierta' => (bool) ($cajaAbierta ?? false),
         'productos' => $productosPos,
         'pacientes' => $pacientesPos,
         'tickets'   => $ticketsRecientes ?? $tickets ?? [],
         'url'       => [
             'generar'  => route('pos.generar-ticket'),
             'entregar' => url('/pos/entregar-ticket'),
+            'caja'     => auth()->user()->tienePermiso('Caja Central', 'ver') ? route('caja.index') : null,
         ],
         'csrf'      => csrf_token(),
         'clinica'   => data_get($clinica ?? null, 'nombre') ?: 'MediTrack',
@@ -188,7 +191,12 @@
                 <footer class="ps-p-pie">
                     <p class="ps-p-res t" x-show="carrito.length"><span x-text="piezasCarrito + (piezasCarrito === 1 ? ' pieza' : ' piezas')"></span><span x-text="carrito.length + (carrito.length === 1 ? ' producto' : ' productos')"></span></p>
                     <p class="ps-total"><span>Total a pagar en caja</span><b class="t" x-html="cifra(total)"></b></p>
-                    <button type="button" class="ps-generar" x-show="PUEDE.vender" @click="generar()" :disabled="!carrito.length || cargando">
+                    <div class="ps-cerrada" role="status" x-show="PUEDE.vender && !cajaAbierta">
+                        <i class="bi bi-lock"></i>
+                        <p><b>Caja cerrada</b><span x-text="URL_CAJA ? 'Abre la caja para poder generar tickets.' : 'Pide que abran la caja para poder generar tickets.'"></span></p>
+                        <a x-show="URL_CAJA" :href="URL_CAJA">Ir a Caja</a>
+                    </div>
+                    <button type="button" class="ps-generar" x-show="PUEDE.vender" @click="generar()" :disabled="!cajaAbierta || !carrito.length || cargando">
                         <i class="bi" :class="cargando ? 'bi-hourglass-split' : 'bi-ticket-perforated'"></i>
                         <span x-text="cargando ? 'Generando…' : 'Generar ticket'"></span>
                         <kbd x-show="!cargando">Ctrl ↵</kbd>
@@ -408,6 +416,11 @@
 .ps-generar:disabled { background: #b9c6c3; box-shadow: none; }
 .ps-generar .bi { font-size: 18px; color: var(--foil); }
 .ps-generar kbd { border-color: rgba(255, 255, 255, .3); color: #cfe; }
+.ps-cerrada { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: #fdf3e1; color: #9a5800; font: 500 13px/1.35 var(--ui); }
+.ps-cerrada .bi { font-size: 18px; }
+.ps-cerrada p { flex: 1; margin: 0; }
+.ps-cerrada b { display: block; font-weight: 700; }
+.ps-cerrada a { flex: none; padding: 8px 12px; border-radius: 10px; background: #fff; border: 1px solid #ecd9b4; color: #9a5800; font-weight: 650; text-decoration: none; }
 .ps-nota { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 12px; color: var(--media); }
 
 /* Piezas comunes */
@@ -483,7 +496,7 @@ function posApp() {
 
     return {
         P: D.productos, PAC: D.pacientes, T: D.tickets, CLINICA: D.clinica,
-        PUEDE: D.puede || {},
+        PUEDE: D.puede || {}, URL_CAJA: D.url.caja, cajaAbierta: !!D.cajaAbierta,
         ESTADOS: [{ k: '', t: 'Todos' }, { k: 'pendiente', t: 'Por cobrar' }, { k: 'pagado', t: 'Pagados' }, { k: 'entregado', t: 'Entregados' }, { k: 'expirado', t: 'Vencidos' }],
         q: '', cat: '', soloDisp: false,
         carrito: [], paciente: null, pacAbierto: false, pacQ: '',
@@ -496,6 +509,31 @@ function posApp() {
             setInterval(() => { this.ahora = Date.now(); }, 1000);
             // Actualización automática: no recargar mientras haya productos en el carrito
             window.mtOcupado = () => this.carrito.length > 0;
+            // Los datos nuevos (existencias, tickets, caja) se traen sin recargar: el carrito no se pierde
+            window.mtRefrescar = () => this.traerDatos();
+        },
+        async traerDatos() {
+            if (this.cargando || this.entregando) return null;
+            const r = await fetch(location.href, { cache: 'no-store' });
+            const nodo = r.ok && new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('ps-datos');
+            if (!nodo) return false;
+            if (this.cargando || this.entregando) return null;   // empezó a guardar mientras llegaban los datos
+            const n = JSON.parse(nodo.textContent);
+            if (n.cajaAbierta && !this.cajaAbierta && this.carrito.length) this.aviso('La caja ya está abierta. Puedes generar el ticket.');
+            this.cajaAbierta = !!n.cajaAbierta;
+            this.P = n.productos; this.PAC = n.pacientes; this.T = n.tickets;
+            if (this.ticketGenerado) this.ticketGenerado = this.T.find(t => t.id === this.ticketGenerado.id) || this.ticketGenerado;
+            // El pedido se ajusta a los precios y existencias actuales
+            const ajustados = [];
+            this.carrito = this.carrito.filter(it => {
+                const p = this.P.find(x => x.id === it.id), max = p ? p.disponible : 0;
+                if (it.cantidad > max) ajustados.push(this.titulo(it.nombre));
+                if (max <= 0) return false;
+                it.max = max; it.cantidad = Math.min(it.cantidad, max); it.precio = p.venta;
+                return true;
+            });
+            if (ajustados.length) this.aviso('Cambiaron las existencias. Se ajustó en el pedido: ' + ajustados.join(', ') + '.', 'warning');
+            return true;
         },
         aviso(m, i = 'success') {
             if (typeof window.notificar === 'function') return window.notificar(m, i);
@@ -569,6 +607,7 @@ function posApp() {
 
         async generar() {
             if (!this.carrito.length || this.cargando || !this.PUEDE.vender) return;
+            if (!this.cajaAbierta) { this.aviso('La caja está cerrada. Abre la caja central para poder generar tickets.', 'warning'); return; }
             this.cargando = true;
             try {
                 const r = await fetch(D.url.generar, {
@@ -578,6 +617,7 @@ function posApp() {
                 });
                 const data = await r.json().catch(() => ({}));
                 if (!r.ok || data.status !== 'success') {
+                    if (data.codigo === 'caja_cerrada') this.cajaAbierta = false;
                     const err = data.errors ? Object.values(data.errors)[0][0] : null;
                     throw new Error(r.status === 419 ? 'Tu sesión expiró. Recarga la página.' : this.frase(err || data.message || 'No se pudo generar el ticket.'));
                 }

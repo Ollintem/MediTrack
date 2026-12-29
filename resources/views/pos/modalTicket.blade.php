@@ -5,7 +5,7 @@
          x-transition:enter="psm-t" x-transition:enter-start="psm-0" x-transition:enter-end="psm-1"
          x-transition:leave="psm-t-s" x-transition:leave-start="psm-1" x-transition:leave-end="psm-0">
         <div class="pst" role="dialog" aria-modal="true" aria-label="Comprobante del ticket" @click.outside="openTicketModal = false">
-            <div id="seccion-ticket-imprimible" class="pst-papel">
+            <div id="seccion-ticket-imprimible" class="pst-papel" data-ticket-80>
                 <p class="pst-marca" x-text="CLINICA"></p>
                 <p class="pst-sub">Pedido de farmacia · pagar en caja</p>
 
@@ -85,12 +85,8 @@
 .pst-acc button { height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: #fff; border: 1px solid #dbe4e1; font: 600 14px var(--ui); color: var(--tinta); cursor: pointer; }
 .pst-acc button.prim { background: var(--cred); border-color: var(--cred); color: #fff; }
 .pst-acc button.prim .bi { color: var(--foil); }
-@media print {
-    body * { visibility: hidden; }
-    #seccion-ticket-imprimible, #seccion-ticket-imprimible * { visibility: visible; }
-    #seccion-ticket-imprimible { position: absolute; left: 0; top: 0; width: 80mm; max-height: none; overflow: visible; box-shadow: none; border-radius: 0; background: #fff; }
-    .pst-vig { background: #fff !important; border: 1px solid #000; color: #000 !important; }
-    .pst-barra { display: none; }
-}
+#mt-impresion .pst-vig { border: 1px solid #000; }
+#mt-impresion .pst-barra { display: none; }
 </style>
 @endverbatim
+@include('partials.impresion-ticket')

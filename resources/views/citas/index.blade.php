@@ -554,6 +554,10 @@ function modCitas() {
             try { const a = localStorage.getItem('citas_agrupar'); if (a) this.agrupar = a; } catch (e) {}
             this.mesNav = this.dia.slice(0, 7);
             this.sel = this.delDia.find(c => this.minFin(c) >= this.minAhora && c.estado !== 'Cancelada') || this.delDia[0] || null;
+            // Actualización automática: no recargar con el formulario abierto y volver a la cita elegida
+            window.mtOcupado = () => this.editando || this.guardando;
+            window.mtAntesDeRecargar = () => { this.urlSync(); if (this.sel) sessionStorage.setItem('ci-sel', this.sel.id); };
+            try { const id = sessionStorage.getItem('ci-sel'); sessionStorage.removeItem('ci-sel'); this.sel = (id && this.delDia.find(c => String(c.id) === id)) || this.sel; } catch (e) {}
             this.form = this.formNuevo();
             this.$watch('sel', () => window.mtRefresca && mtRefresca('.ci-frente .ci-fr'));
 

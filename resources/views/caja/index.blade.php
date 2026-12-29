@@ -106,6 +106,7 @@
             D, BILLETES, conteo, monedas: '', manual: D.inicial !== null && D.inicial !== undefined && D.inicial !== '' ? String(D.inicial) : null,
             error: @json($errors->first('monto_inicial')), enviando: false, ahora: Date.now() + desfase,
             init() {
+                window.mtOcupado = () => this.enviando || this.manual !== null || this.suma > 0;   // conteo del fondo a medias
                 setInterval(() => { this.ahora = Date.now() + desfase; }, 1000);
                 this.$nextTick(() => { const i = document.getElementById('monto_inicial'); if (i && this.manual === null) i.focus(); });
             },
@@ -145,7 +146,10 @@
                 'cajero' => \Illuminate\Support\Str::title((string) (optional(\App\Models\User::find($cajaAbierta->user_id))->name ?? '')),
                 'fondo'  => (float) ($totales['fondo_inicial'] ?? 0),
             ],
-            'errorCierre' => session('error') && preg_match('/CONTRASE|AUTORIZACI/u', (string) session('error')) ? true : false,
+            // Corte rechazado: 'no_cuadra', 'clave' o 'bloqueado' reabren la ventana y piden al administrador
+            'corte'      => session('corte'),
+            'contado'    => old('efectivo_contado'),
+            'errorCorte' => $errors->first('efectivo_contado') ?: (session('corte') ? (string) session('error') : ''),
             'tickets'    => $ticketsPendientes->map(fn ($t) => [
                 'id'       => $t->id,
                 'codigo'   => (string) $t->codigo_ticket,
@@ -196,7 +200,7 @@
             <div class="cj-turno-chip">
                 <span class="cj-tc-info">
                     <i></i>
-                    <span><b x-text="'Turno desde ' + hora(D.turno.desde)"></b><small class="t" x-text="'En caja ' + dinero(enCaja)"></small></span>
+                    <span><b x-text="'Turno desde ' + hora(D.turno.desde)"></b><small class="t" x-text="'Fondo ' + dinero(D.turno.fondo)"></small></span>
                 </span>
                 <button type="button" x-show="D.puedeCobrar" @click="abrirCorte()"><i class="bi bi-lock"></i>Corte de caja</button>
             </div>
@@ -351,41 +355,39 @@
                         <button type="button" class="cerrar" @click="openCierreModal = false" aria-label="Cerrar"><i class="bi bi-x-lg"></i></button>
                     </div>
                     <div class="cjc-cuerpo">
+                        {{-- Corte a ciegas: no se muestra el efectivo esperado, para que el cajero cuente de verdad --}}
                         <div class="cjc-hoja">
                             <dl>
                                 <div><dt>Fondo inicial</dt><dd class="t" x-text="dinero(D.turno.fondo)"></dd></div>
                                 <template x-for="m in metodos" :key="'cc' + m.k">
-                                    <div :class="'e-' + m.k.toLowerCase()"><dt><i class="bi" :class="m.i"></i><span x-text="m.t"></span><small x-text="'· ' + cuentaMetodo(m.k)"></small></dt><dd class="t" x-text="dinero(porMetodo(m.k))"></dd></div>
+                                    <div :class="'e-' + m.k.toLowerCase()"><dt><i class="bi" :class="m.i"></i><span x-text="m.t"></span><small x-text="'· ' + cuentaMetodo(m.k)"></small></dt><dd class="t" x-text="m.k === 'Efectivo' ? 'Por contar' : dinero(porMetodo(m.k))"></dd></div>
                                 </template>
-                                <div class="suma"><dt>Total cobrado</dt><dd class="t" x-text="dinero(totalHoy)"></dd></div>
                             </dl>
-                            <p class="cjc-esperado"><span>Efectivo que debe haber en caja</span><b class="t" x-text="dinero(enCaja)"></b><small>Fondo + cobros en efectivo</small></p>
                         </div>
 
                         <div class="cjc-contado">
-                            <label for="cjc-contado">Efectivo contado <small>(opcional, para revisar)</small></label>
-                            <div class="cj-in"><span>$</span><input id="cjc-contado" type="number" min="0" step="0.5" x-model="contado" class="t" placeholder="0.00"></div>
-                            <p class="cjc-dif" x-show="contado !== ''" :class="Math.abs(diferencia) < 0.005 ? 'ok' : (diferencia > 0 ? 'sobra' : 'falta')">
-                                <i class="bi" :class="Math.abs(diferencia) < 0.005 ? 'bi-check2-circle' : 'bi-exclamation-triangle'"></i>
-                                <span x-text="Math.abs(diferencia) < 0.005 ? 'La caja cuadra' : (diferencia > 0 ? 'Sobran ' + dinero(diferencia) : 'Faltan ' + dinero(-diferencia))"></span>
-                            </p>
+                            <label for="efectivo_contado">Efectivo total que entregas</label>
+                            <div class="cj-in" :class="D.errorCorte && !pideAdmin && 'mal'"><span>$</span><input id="efectivo_contado" name="efectivo_contado" type="number" min="0" step="0.01" required x-ref="contado" x-model="contado" class="t" placeholder="0.00" autocomplete="off"></div>
+                            <p class="cjc-nota">Cuenta todo el efectivo de la caja, incluido el fondo inicial. Tarjeta y transferencia no se suman.</p>
+                            <p class="cjc-err" x-show="D.errorCorte && !pideAdmin" x-text="frase(D.errorCorte)"></p>
                         </div>
 
                         <p class="cjc-aviso" x-show="vigentes.length"><i class="bi bi-hourglass-split"></i><span x-text="(vigentes.length === 1 ? 'Queda 1 ticket por cobrar' : 'Quedan ' + vigentes.length + ' tickets por cobrar') + '. Se podrán cobrar al abrir el siguiente turno, mientras no venzan.'"></span></p>
 
-                        <div>
-                            <label class="cjc-lab" for="admin_password">Tu contraseña para autorizar</label>
-                            <div class="cj-in" :class="D.errorCierre && 'mal'">
+                        <div class="cjc-admin" x-show="pideAdmin">
+                            <p class="cjc-dif falta" role="alert"><i class="bi bi-exclamation-triangle"></i><span>El efectivo no coincide con el esperado. Cuéntalo de nuevo y corrige la cantidad, o pide a un administrador que autorice.</span></p>
+                            <label class="cjc-lab" for="admin_password">Contraseña del administrador <small>(solo si la diferencia es real)</small></label>
+                            <div class="cj-in" :class="D.corte !== 'no_cuadra' && 'mal'">
                                 <i class="bi bi-key"></i>
-                                <input :type="verPass ? 'text' : 'password'" name="admin_password" id="admin_password" x-ref="pass" required autocomplete="current-password" placeholder="Contraseña">
+                                <input :type="verPass ? 'text' : 'password'" name="admin_password" id="admin_password" x-model="clave" :disabled="!pideAdmin" autocomplete="new-password" placeholder="Contraseña">
                                 <button type="button" class="cjc-ojo" @click="verPass = !verPass" :aria-label="verPass ? 'Ocultar contraseña' : 'Mostrar contraseña'"><i class="bi" :class="verPass ? 'bi-eye-slash' : 'bi-eye'"></i></button>
                             </div>
-                            <p class="cjc-err" x-show="D.errorCierre">La contraseña no coincide; inténtalo de nuevo.</p>
+                            <p class="cjc-err" x-show="D.corte !== 'no_cuadra'" x-text="frase(D.errorCorte)"></p>
                         </div>
                     </div>
                     <div class="cjc-pie">
                         <button type="button" class="cj-btn" @click="openCierreModal = false">Cancelar</button>
-                        <button type="submit" class="cj-cobrar" :disabled="cerrando"><i class="bi" :class="cerrando ? 'bi-hourglass-split' : 'bi-lock'"></i><span x-text="cerrando ? 'Cerrando…' : 'Cerrar caja'"></span></button>
+                        <button type="submit" class="cj-cobrar" :disabled="cerrando || contado === ''"><i class="bi" :class="cerrando ? 'bi-hourglass-split' : 'bi-lock'"></i><span x-text="cerrando ? 'Cerrando…' : (pideAdmin && clave ? 'Autorizar y cerrar' : 'Cerrar caja')"></span></button>
                     </div>
                 </form>
             </div>
@@ -436,8 +438,10 @@
 
             openModal: false,
             openTicketPagadoModal: false,
-            openCierreModal: !!D.errorCierre,
-            contado: '',
+            openCierreModal: !!D.errorCorte,
+            pideAdmin: !!D.corte,
+            contado: D.errorCorte && D.contado !== null ? String(D.contado) : '',
+            clave: '',
             verPass: false,
             cerrando: false,
             ticketSeleccionado: {},
@@ -461,9 +465,10 @@
                 this.$watch('cobroAutomatico', v => { try { localStorage.setItem('caja-auto', v ? '1' : '0'); } catch (e) {} });
                 setInterval(() => { this.ahora = Date.now() + desfase; }, 1000);
                 this.enfocarLector();
+                window.mtRefrescar = () => this.traerDatos();
                 this.$watch('openTicketPagadoModal', abierto => { if (!abierto) this.enfocarLector(); });
                 this.$watch('openCierreModal', abierto => { if (!abierto) this.enfocarLector(); });
-                if (D.errorCierre) this.$nextTick(() => setTimeout(() => this.$refs.pass && this.$refs.pass.focus(), 120));
+                if (D.errorCorte) this.$nextTick(() => setTimeout(() => this.$refs.contado && this.$refs.contado.select(), 120));
                 this.$watch('sel', () => { this.recibido = ''; });
             },
 
@@ -490,6 +495,26 @@
                 return total > 0 ? Math.max(0, Math.min(100, (this.msRestantes(t) / total) * 100)).toFixed(1) : 0;
             },
 
+            // Tickets y cobros nuevos sin recargar: no se pierde el cobro en proceso ni el efectivo recibido
+            async traerDatos() {
+                const ocupada = () => this.cargando || this.buscandoTicket || this.cerrando;
+                if (ocupada()) return null;
+                const r = await fetch(location.href, { cache: 'no-store' });
+                const nodo = r.ok && new DOMParser().parseFromString(await r.text(), 'text/html').getElementById('cj-datos');
+                if (!nodo) return false;                                  // la caja se cerró en otro equipo
+                if (ocupada()) return null;
+                const n = JSON.parse(nodo.textContent);
+                if (n.turno.desde !== this.D.turno.desde) return false;   // es otro turno
+                const s = this.sel, enCobro = s && !this.hecho;
+                this.cobros = n.cobros;
+                this.tickets = n.tickets.map(t => enCobro && t.id === s.id ? s : t);
+                if (enCobro && !n.tickets.some(t => t.id === s.id)) {
+                    if (!this.vencido(s) && window.notificar) window.notificar('El ticket ' + s.codigo + ' ya se cobró en otro equipo.', 'warning');
+                    this.sel = null;
+                }
+                return true;
+            },
+
             get vigentes() { return this.tickets.filter(t => !this.vencido(t)); },
             get filtrados() {
                 const q = quitarAcentos(this.searchQuery).trim().toUpperCase();
@@ -500,9 +525,8 @@
             get totalHoy() { return this.cobros.filter(c => c.tipo !== 'Egreso').reduce((s, c) => s + c.monto, 0); },
             porMetodo(m) { return this.cobros.filter(c => c.metodo === m && c.tipo !== 'Egreso').reduce((s, c) => s + c.monto, 0); },
             cuentaMetodo(m) { return this.cobros.filter(c => c.metodo === m && c.tipo !== 'Egreso').length; },
-            get enCaja() { return (Number(D.turno.fondo) || 0) + this.porMetodo('Efectivo'); },
-            get diferencia() { return (Number(this.contado) || 0) - this.enCaja; },
-            abrirCorte() { if (!this.D.puedeCobrar) return; this.openCierreModal = true; this.contado = ''; this.verPass = false; this.$nextTick(() => setTimeout(() => this.$refs.pass && this.$refs.pass.focus(), 60)); },
+            frase(m) { const s = String(m || '').trim(); return s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s; },
+            abrirCorte() { if (!this.D.puedeCobrar) return; this.openCierreModal = true; this.contado = ''; this.clave = ''; this.pideAdmin = false; this.D.errorCorte = ''; this.verPass = false; this.$nextTick(() => setTimeout(() => this.$refs.contado && this.$refs.contado.focus(), 60)); },
             get cambio() { return Math.max(0, (Number(this.recibido) || 0) - (this.sel ? this.sel.total : 0)); },
             get falta() { return Math.max(0, (this.sel ? this.sel.total : 0) - (Number(this.recibido) || 0)); },
 
@@ -925,18 +949,9 @@
     .cjc-hoja dt small { font-size: 11.5px; }
     .cjc-hoja dd { margin: 0; font-weight: 600; }
     .cjc-hoja .e-efectivo { --c: var(--verde); } .cjc-hoja .e-tarjeta { --c: var(--azul); } .cjc-hoja .e-transferencia { --c: var(--violeta); }
-    .cjc-hoja .suma { margin-top: 4px; padding-top: 8px; border-top: 1px dashed #d8d4c6; }
-    .cjc-hoja .suma dt, .cjc-hoja .suma dd { color: var(--tinta); font-weight: 700; }
-    .cjc-esperado { margin-top: 12px !important; padding-top: 12px; border-top: 1px dashed #d8d4c6; display: grid; justify-items: center; text-align: center; }
-    .cjc-esperado span { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--media); }
-    .cjc-esperado b { font: 800 40px/1 var(--disp); font-stretch: 85%; letter-spacing: -.02em; color: var(--tinta); margin-top: 4px; }
-    .cjc-esperado small { font: 500 12px var(--ui); color: var(--media); margin-top: 2px; }
     .cjc-contado { display: grid; gap: 6px; }
     .cjc-contado label, .cjc-lab { display: block; font-size: 13px; font-weight: 600; color: var(--tinta); margin-bottom: 6px; }
-    .cjc-contado label small { font-weight: 500; color: var(--media); }
     .cjc-dif { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 10px; font-weight: 600; }
-    .cjc-dif.ok { background: var(--verdev); color: var(--verde); }
-    .cjc-dif.sobra { background: var(--ambarv); color: var(--ambar); }
     .cjc-dif.falta { background: var(--rosav); color: var(--rosa); }
     .cjc-aviso { display: flex; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--ambarv); color: var(--ambar); font-size: 13px; font-weight: 600; }
     .cjc .cj-in { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 12px; border-radius: 11px; border: 1px solid var(--linea); }
@@ -946,6 +961,10 @@
     .cjc .cj-in input { flex: 1; min-width: 0; border: 0; outline: 0 !important; box-shadow: none !important; background: none; font: 600 16px var(--ui); color: var(--tinta); }
     .cjc-ojo { width: 34px; height: 34px; border: 0; border-radius: 9px; background: none; color: var(--media); cursor: pointer; }
     .cjc-ojo:hover { background: var(--niebla); }
+    .cjc-nota { font-size: 12.5px; color: var(--media); }
+    .cjc-admin { display: grid; gap: 8px; }
+    .cjc-admin .cjc-lab { margin: 4px 0 0; }
+    .cjc-lab small { font-weight: 500; color: var(--media); }
     .cjc-err { margin-top: 6px !important; font-size: 13px; font-weight: 600; color: var(--rosa); }
     .cjc-pie { flex: none; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--linea2); background: #f9fbfa; }
     .cjc .cj-btn { height: 46px; padding: 0 16px; border-radius: 12px; display: inline-flex; align-items: center; border: 1px solid var(--linea); background: var(--papel); font: 600 14px var(--ui); color: var(--tinta); cursor: pointer; }

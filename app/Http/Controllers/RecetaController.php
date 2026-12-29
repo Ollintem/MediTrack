@@ -54,9 +54,11 @@ class RecetaController extends Controller
             $doctores = Personal::all();
         }
 
+        $signos = $this->signosDe($recetas);
+
         // Datos que consume la vista (lista, hoja de receta y formulario)
         $datosRecetas = [
-            'recetas'   => $recetas->map(fn ($r) => $this->presentar($r))->values(),
+            'recetas'   => $recetas->map(fn ($r) => $this->presentar($r, $signos[$r->id] ?? null))->values(),
             'pacientes' => $pacientes->map(fn ($p) => [
                 'id'       => $p->id,
                 'nombre'   => $p->nombre ?: 'Paciente',
@@ -65,7 +67,7 @@ class RecetaController extends Controller
                 'alergias' => $p->alergias->pluck('descripcion')->filter()->values(),
             ])->sortBy('nombre', SORT_NATURAL | SORT_FLAG_CASE)->values(),
             'medicos'   => $doctores->map(fn ($m) => [
-                'id' => $m->id, 'nombre' => $m->nombre_completo, 'especialidad' => $m->especialidad_principal,
+                'id' => $m->id, 'nombre' => $m->nombre_completo, 'especialidad' => $m->especialidad_principal, 'cedula' => $m->cedula,
             ])->sortBy('nombre', SORT_NATURAL | SORT_FLAG_CASE)->values(),
             // Sugerencias de medicamentos tomadas del inventario
             'productos' => class_exists(ProductoInventario::class)
@@ -74,6 +76,7 @@ class RecetaController extends Controller
                 : [],
             'medicoActual' => auth()->user()->personal->id ?? null,
             'prefill'   => $prefill,
+            'rangos'    => SignosVitales::RANGOS,
             'clinica'   => [
                 'nombre'    => $clinica->nombre ?? ($config['nombre_clinica'] ?? 'MediTrack'),
                 'direccion' => $clinica->direccion ?? null,
@@ -144,7 +147,12 @@ class RecetaController extends Controller
             }
         }
 
+        // Si la consulta ya tiene signos vitales, la receta usa esos (no se vuelven a pedir)
+        $signos = SignosVitales::where('consulta_id', $consulta->id)->latest('id')->first();
+        $lista = $signos ? $signos->paraReceta() : [];
+
         return [
+            'signos'          => $lista ?: null,
             'consulta_id'     => $consulta->id,
             'paciente_id'     => $consulta->paciente_id,
             'paciente_nombre' => $nombre($paciente) ?: 'Paciente',
@@ -165,7 +173,13 @@ class RecetaController extends Controller
             'indicaciones_generales' => 'nullable|string|max:3000',
             'medicamentos' => 'required|array|min:1',
             'consulta_id' => 'nullable|integer|exists:consultas,id',
-        ], [
+            // La presión lleva sus dos valores
+            'signos.pa_sistolica'  => ['nullable', 'required_with:signos.pa_diastolica', 'numeric', 'between:' . implode(',', SignosVitales::RANGOS['pa_sistolica'])],
+            'signos.pa_diastolica' => ['nullable', 'required_with:signos.pa_sistolica', 'numeric', 'between:' . implode(',', SignosVitales::RANGOS['pa_diastolica'])],
+        ] + SignosVitales::reglas(), [
+            'signos.*.between'       => 'Un signo vital está fuera del rango posible. Revísalo.',
+            'signos.*.numeric'       => 'Los signos vitales deben ser números.',
+            'signos.*.required_with' => 'Escribe los dos valores de la presión.',
             'paciente_id.required'  => 'Elige al paciente.',
             'diagnostico.required'  => 'Escribe el diagnóstico.',
             'medicamentos.required' => 'Agrega al menos un medicamento.',
@@ -201,9 +215,22 @@ class RecetaController extends Controller
         // Medicamentos normalizados (acepta renglones {nombre, dosis, ...} o arreglos paralelos)
         $renglones = $this->medicamentosDelRequest($request);
 
+        $signos = collect((array) $request->input('signos', []))
+            ->only(array_keys(SignosVitales::RANGOS))
+            ->filter(fn ($v) => $v !== null && $v !== '');
+
+        // Si la consulta ya tiene signos vitales, valen esos
+        if ($signos->isNotEmpty() && $request->filled('consulta_id')
+            && SignosVitales::where('consulta_id', $request->consulta_id)->exists()) {
+            $signos = collect();
+        }
+        if ($signos->isNotEmpty() && !$this->signosPorReceta()) {
+            throw ValidationException::withMessages(['signos' => 'Falta actualizar la base de datos para guardar signos vitales. Avisa al administrador (php artisan migrate).']);
+        }
+
         // CONVERTIR A MAYÚSCULAS LOS CAMPOS INGRESADOS POR EL USUARIO
         // Receta y medicamentos se guardan juntos: si algo falla no queda una receta vacía
-        $receta = DB::transaction(function () use ($request, $personalId, $renglones) {
+        $receta = DB::transaction(function () use ($request, $personalId, $renglones, $signos) {
             $receta = Receta::create([
                 'paciente_id'            => $request->paciente_id,
                 'personal_id'            => $personalId,
@@ -221,13 +248,24 @@ class RecetaController extends Controller
                 $receta->detalles()->create($renglon);
             }
 
+            if ($signos->isNotEmpty()) {
+                SignosVitales::create($signos->all() + [
+                    'receta_id'      => $receta->id,
+                    'paciente_id'    => $receta->paciente_id,
+                    'fecha_registro' => now(),
+                    'imc'            => SignosVitales::calcularImc($signos['peso_kg'] ?? null, $signos['talla_cm'] ?? null),
+                ]);
+            }
+
             return $receta;
         });
 
         if ($request->wantsJson()) {
+            $receta = $receta->fresh(['detalles', 'paciente.alergias', 'personal']);
+
             return response()->json([
                 'message' => 'Receta emitida correctamente.',
-                'receta'  => $this->presentar($receta->fresh(['detalles', 'paciente.alergias', 'personal'])),
+                'receta'  => $this->presentar($receta, $this->signosDe(collect([$receta]))[$receta->id] ?? null),
             ], 201);
         }
 
@@ -283,8 +321,38 @@ class RecetaController extends Controller
         return $renglones;
     }
 
+    /** ¿Ya existe la columna que liga los signos vitales con la receta? (migración 2026_12_29) */
+    private function signosPorReceta(): bool
+    {
+        return Schema::hasColumn('signos_vitales', 'receta_id');
+    }
+
+    /**
+     * Signos vitales de cada receta: los capturados al emitirla o, si no hay, los de su consulta.
+     * Nunca los de otra fecha del paciente: la receta debe decir lo que se midió para ella.
+     *
+     * @return array<int, SignosVitales> por id de receta
+     */
+    private function signosDe($recetas): array
+    {
+        $propios = $this->signosPorReceta()
+            ? SignosVitales::whereIn('receta_id', $recetas->pluck('id'))->orderBy('id')->get()->keyBy('receta_id')
+            : collect();
+        $deConsulta = SignosVitales::whereIn('consulta_id', $recetas->pluck('consulta_id')->filter())->orderBy('id')->get()->keyBy('consulta_id');
+
+        $mapa = [];
+        foreach ($recetas as $r) {
+            $s = $propios->get($r->id) ?: ($r->consulta_id ? $deConsulta->get($r->consulta_id) : null);
+            if ($s) {
+                $mapa[$r->id] = $s;
+            }
+        }
+
+        return $mapa;
+    }
+
     /** Datos de una receta para la vista. */
-    private function presentar(Receta $r): array
+    private function presentar(Receta $r, ?SignosVitales $signos = null): array
     {
         $p = $r->paciente;
         $m = $r->personal;
@@ -300,7 +368,8 @@ class RecetaController extends Controller
             'alergias'     => $p ? $p->alergias->pluck('descripcion')->filter()->values() : [],
             'personal_id'  => $r->personal_id,
             'medico'       => $m?->nombre_completo,
-            'cedula'       => $m?->numero_registro ?: $m?->rut,
+            'cedula'       => $m?->cedula,
+            'signos'       => $signos ? $signos->paraReceta() : [],
             'diagnostico'  => $r->diagnostico,
             'indicaciones' => $r->indicaciones_generales,
             'consulta_id'  => $r->consulta_id ?? null,
@@ -324,12 +393,7 @@ class RecetaController extends Controller
     {
         $receta = Receta::with(['detalles', 'paciente.alergias', 'personal'])->findOrFail($id);
 
-        // Signos vitales: los de la consulta de esta receta o, si no hay, los más recientes del paciente
-        $signos = null;
-        if (!empty($receta->consulta_id)) {
-            $signos = SignosVitales::where('consulta_id', $receta->consulta_id)->latest('id')->first();
-        }
-        $signos = $signos ?: SignosVitales::where('paciente_id', $receta->paciente_id)->latest('fecha_registro')->first();
+        $signos = $this->signosDe(collect([$receta]))[$receta->id] ?? null;
 
         // Obtener la información de la clínica y configuraciones globales
         $clinica = Clinica::first();

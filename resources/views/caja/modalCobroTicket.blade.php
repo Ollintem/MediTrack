@@ -1,4 +1,4 @@
-{{-- COMPROBANTE DE PAGO: papel térmico de 80 mm con sello, folio y código de barras (solo se imprime #comprobante-oficial-pago) --}}
+{{-- COMPROBANTE DE PAGO: papel térmico de 80 mm con sello, folio y código de barras (lo imprime partials/impresion-ticket) --}}
 {{-- Usa de caja/index: openTicketPagadoModal, ticketCobrado, D (clínica y turno), dinero(), titulo(), barras(), siguiente() e imprimirComprobante() --}}
 <template x-teleport="body">
     <div x-show="openTicketPagadoModal" x-cloak class="cjm-velo" @keydown.escape.window="openTicketPagadoModal && (openTicketPagadoModal = false)"
@@ -6,7 +6,7 @@
          x-transition:enter="cjm-t" x-transition:enter-start="cjm-0" x-transition:enter-end="cjm-1"
          x-transition:leave="cjm-t-s" x-transition:leave-start="cjm-1" x-transition:leave-end="cjm-0">
         <div class="cjm" role="dialog" aria-modal="true" aria-label="Comprobante de pago" @click.outside="openTicketPagadoModal = false">
-            <div id="comprobante-oficial-pago" class="cjm-papel">
+            <div id="comprobante-oficial-pago" class="cjm-papel" data-ticket-80>
                 <p class="cjm-marca" x-text="D.clinica || 'MediTrack'"></p>
                 <p class="cjm-sub">Comprobante de pago · Caja central</p>
 
@@ -90,11 +90,8 @@
 .cjm-acc button.sig:hover { background: rgba(255, 255, 255, .18); }
 @media (max-width: 420px) { .cjm-acc button kbd { display: none; } }
 @media (prefers-reduced-motion: reduce) { .cjm, .cjm-sello { animation: none; } }
-@media print {
-    body * { visibility: hidden; }
-    #comprobante-oficial-pago, #comprobante-oficial-pago * { visibility: visible; }
-    #comprobante-oficial-pago { position: absolute; left: 0; top: 0; width: 80mm; max-height: none; overflow: visible; box-shadow: none; border-radius: 0; background: #fff; }
-    .cjm-cambio { background: #fff; border: 1px solid #000; color: #000; }
-}
+#mt-impresion .cjm-cambio { border: 1px solid #000; }
+#mt-impresion .cjm-sello { rotate: none; }
 </style>
 @endverbatim
+@include('partials.impresion-ticket')

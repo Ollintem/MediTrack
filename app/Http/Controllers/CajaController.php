@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\ProductoInventario;
 use App\Models\TicketVenta;
 use App\Models\MovimientoCaja;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 
 class CajaController extends Controller
 {
@@ -97,54 +100,118 @@ class CajaController extends Controller
         return redirect()->route('caja.index')->with('success', 'CAJA APERTURADA CORRECTAMENTE.');
     }
 
+    /** Intentos fallidos de autorización del corte antes de esperar, y segundos de espera. */
+    private const MAX_INTENTOS_CORTE = 5;
+    private const SEGUNDOS_BLOQUEO_CORTE = 300;
+
     /**
-     * Realiza el Cierre / Corte de Caja Central del turno con confirmación de la contraseña del propio cajero (la pantalla la pide como "Tu contraseña para autorizar"; no es una autorización de supervisor).
+     * Cierre / Corte de Caja Central. El cajero captura el efectivo que entrega (fondo + cobros en efectivo):
+     *  - si coincide con lo esperado, la caja se cierra sin contraseña;
+     *  - si no coincide, solo se cierra con la contraseña de un administrador y la diferencia queda en el concepto.
      */
     public function cerrar(Request $request)
     {
         $request->validate([
-            'admin_password' => 'required',
+            'efectivo_contado' => 'required|numeric|min:0|max:9999999999.99',
+            'admin_password'   => 'nullable|string',
         ], [
-            'admin_password.required' => 'LA CONTRASEÑA DE AUTORIZACIÓN ES OBLIGATORIA.',
+            'efectivo_contado.required' => 'ESCRIBE EL EFECTIVO TOTAL QUE ENTREGAS.',
+            'efectivo_contado.numeric'  => 'EL EFECTIVO ENTREGADO DEBE SER UN NÚMERO.',
+            'efectivo_contado.min'      => 'EL EFECTIVO ENTREGADO NO PUEDE SER NEGATIVO.',
+            'efectivo_contado.max'      => 'EL EFECTIVO ENTREGADO ES DEMASIADO GRANDE.',
         ]);
 
-        // Confirmar la identidad del cajero en sesión antes de un cierre que no se puede deshacer
-        if (!Hash::check($request->admin_password, Auth::user()->password)) {
-            return back()->with('error', 'CONTRASEÑA DE AUTORIZACIÓN INCORRECTA.');
-        }
-
-        $estadoCaja = $this->obtenerEstadoCaja();
-        if (!$estadoCaja['abierta']) {
-            return back()->with('error', 'LA CAJA NO SE ENCUENTRA APERTURADA.');
-        }
-
-        $ultimaApertura = $estadoCaja['apertura'];
+        $contado = round((float) $request->efectivo_contado, 2);
 
         try {
-            // Calcular total en efectivo del turno activo
-            $ventasEfectivo = MovimientoCaja::where('tipo', 'Ingreso')
-                ->whereNotNull('ticket_id')
-                ->where('metodo_pago', 'Efectivo')
-                ->where('id', '>', $ultimaApertura->id)
-                ->sum('monto');
+            $resultado = DB::transaction(function () use ($request, $contado) {
+                // Bloquea la apertura del turno: dos cortes simultáneos no se registran dos veces
+                $apertura = $this->obtenerEstadoCaja()['apertura'];
+                if ($apertura) {
+                    MovimientoCaja::whereKey($apertura->id)->lockForUpdate()->first();
+                }
+                if (!$this->obtenerEstadoCaja()['abierta']) {
+                    return ['error' => 'LA CAJA NO SE ENCUENTRA APERTURADA.'];
+                }
 
-            $montoTotalCierre = (float) $ultimaApertura->monto + (float) $ventasEfectivo;
+                $ventasEfectivo = MovimientoCaja::where('tipo', 'Ingreso')
+                    ->whereNotNull('ticket_id')
+                    ->where('metodo_pago', 'Efectivo')
+                    ->where('id', '>', $apertura->id)
+                    ->sum('monto');
 
-            MovimientoCaja::create([
-                'ticket_id'   => null,
-                'user_id'     => Auth::id() ?? 1,
-                'tipo'        => 'Egreso',
-                'concepto'    => 'CIERRE DE CAJA CENTRAL - CORTE DEL DÍA',
-                'monto'       => $montoTotalCierre,
-                'metodo_pago' => 'Efectivo',
-            ]);
+                $esperado   = round((float) $apertura->monto + (float) $ventasEfectivo, 2);
+                $diferencia = round($contado - $esperado, 2);
+                $concepto   = MovimientoCaja::PREFIJO_CIERRE . ' - CORTE DEL DÍA';
+                $detalle    = '';
 
-            return redirect()->route('caja.index')->with('success', 'CORTE Y CIERRE DE CAJA REALIZADO CORRECTAMENTE.');
+                if ($diferencia != 0.0) {
+                    $autorizacion = $this->autorizarDiferencia((string) $request->admin_password);
+                    if (isset($autorizacion['corte'])) {
+                        return $autorizacion;
+                    }
 
+                    $detalle = ($diferencia < 0 ? 'FALTANTE' : 'SOBRANTE') . ' $' . number_format(abs($diferencia), 2)
+                        . ' · AUTORIZÓ: ' . Str::upper(Str::limit($autorizacion['admin']->nombre_completo, 100, ''));
+                }
+
+                MovimientoCaja::create([
+                    'ticket_id'   => null,
+                    'user_id'     => Auth::id() ?? 1,
+                    'tipo'        => 'Egreso',
+                    'concepto'    => $concepto . ($detalle ? " · {$detalle}" : ''),
+                    'monto'       => $contado, // lo que realmente se entregó: es el fondo que se sugiere al abrir
+                    'metodo_pago' => 'Efectivo',
+                ]);
+
+                return ['detalle' => $detalle];
+            });
         } catch (\Exception $e) {
             report($e);
-            return back()->with('error', 'ERROR AL CERRAR LA CAJA: ' . $e->getMessage());
+            return back()->withInput($request->only('efectivo_contado'))->with('error', 'ERROR AL CERRAR LA CAJA: ' . $e->getMessage());
         }
+
+        if (isset($resultado['error'])) {
+            // 'corte' reabre la ventana del corte con el motivo; la contraseña nunca se devuelve a la pantalla
+            return back()->withInput($request->only('efectivo_contado'))
+                ->with('error', $resultado['error'])
+                ->with('corte', $resultado['corte'] ?? null);
+        }
+
+        return $resultado['detalle']
+            ? redirect()->route('caja.index')->with('warning', "CAJA CERRADA CON {$resultado['detalle']}.")
+            : redirect()->route('caja.index')->with('success', 'CORTE Y CIERRE DE CAJA REALIZADO CORRECTAMENTE. LA CAJA CUADRÓ.');
+    }
+
+    /**
+     * El efectivo no coincide: busca al administrador activo dueño de la contraseña.
+     * No se dice de cuánto es la diferencia, para que el cajero vuelva a contar.
+     *
+     * @return array{admin: User}|array{corte: string, error: string}
+     */
+    private function autorizarDiferencia(string $password): array
+    {
+        if ($password === '') {
+            return ['corte' => 'no_cuadra', 'error' => 'EL EFECTIVO NO COINCIDE CON EL ESPERADO. CUENTA DE NUEVO O PIDE AUTORIZACIÓN A UN ADMINISTRADOR.'];
+        }
+
+        $llave = 'corte-caja|' . Auth::id();
+        if (RateLimiter::tooManyAttempts($llave, self::MAX_INTENTOS_CORTE)) {
+            $minutos = (int) ceil(RateLimiter::availableIn($llave) / 60);
+            return ['corte' => 'bloqueado', 'error' => "DEMASIADOS INTENTOS DE AUTORIZACIÓN. ESPERA {$minutos} MIN."];
+        }
+
+        $admin = User::with(['rol', 'personal'])->get()
+            ->first(fn (User $u) => $u->tieneAccesoTotal() && !$u->estaInactivo() && Hash::check($password, $u->password));
+
+        if (!$admin) {
+            RateLimiter::hit($llave, self::SEGUNDOS_BLOQUEO_CORTE);
+            return ['corte' => 'clave', 'error' => 'LA CONTRASEÑA NO ES DE UN ADMINISTRADOR ACTIVO.'];
+        }
+
+        RateLimiter::clear($llave);
+
+        return ['admin' => $admin];
     }
 
     /**
@@ -249,20 +316,6 @@ class CajaController extends Controller
 
     private function obtenerEstadoCaja(): array
     {
-        $ultimaApertura = MovimientoCaja::where('tipo', 'Ingreso')
-            ->where('concepto', 'APERTURA DE CAJA CENTRAL - FONDO INICIAL')
-            ->latest('id') // por id: dos movimientos en el mismo segundo no se confunden
-            ->first();
-
-        $ultimoCierre = MovimientoCaja::where('tipo', 'Egreso')
-            ->where('concepto', 'like', 'CIERRE DE CAJA CENTRAL%')
-            ->latest('id')
-            ->first();
-
-        return [
-            'apertura' => $ultimaApertura,
-            'cierre' => $ultimoCierre,
-            'abierta' => $ultimaApertura && (!$ultimoCierre || $ultimaApertura->id > $ultimoCierre->id),
-        ];
+        return MovimientoCaja::estadoCaja();
     }
 }

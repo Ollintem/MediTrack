@@ -35,9 +35,9 @@ class Receta extends Model
         return $this->hasMany(RecetaDetalle::class, 'receta_id');
     }
 
+    /** Signos vitales capturados al emitir esta receta (los de una consulta se buscan por consulta_id). */
     public function signoVital()
     {
-        return $this->hasOne(SignosVitales::class, 'paciente_id', 'paciente_id')
-                    ->latestOfMany('created_at');
+        return $this->hasOne(SignosVitales::class, 'receta_id');
     }
 }

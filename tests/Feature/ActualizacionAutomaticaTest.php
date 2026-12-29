@@ -63,6 +63,28 @@ class ActualizacionAutomaticaTest extends TestCase
         $this->get('/citas')->assertDontSee('Hay cambios nuevos');
     }
 
+    public function test_recetas_se_entera_de_cambios_en_pacientes_medicos_e_inventario(): void
+    {
+        $this->actingAs($this->admin());
+        foreach ([fn () => $this->paciente(), fn () => $this->medico(), fn () => $this->producto(5)] as $cambio) {
+            $antes = $this->firma('recetas');
+            $cambio();
+            $this->assertNotSame($antes, $this->firma('recetas'));
+        }
+    }
+
+    public function test_caja_y_pos_traen_los_datos_sin_recargar(): void
+    {
+        $this->actingAs($this->admin());
+        $this->post('/caja/aperturar', ['monto_inicial' => 0]);
+
+        foreach (['/caja', '/pos'] as $url) {
+            $this->get($url)->assertOk()->assertSee('window.mtRefrescar = () => this.traerDatos()', false);
+        }
+        $this->assertSame('roles', Cambios::moduloDeRuta('roles.index'));
+        $this->assertSame('configuracion', Cambios::moduloDeRuta('configuracion.index'));
+    }
+
     public function test_cada_modulo_y_ruta_esta_bien_configurado(): void
     {
         foreach (Cambios::MODULOS as $modulo => [$permiso, $tablas]) {

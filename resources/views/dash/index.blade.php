@@ -924,7 +924,8 @@ function modDash() {
             this.contar0();
             setInterval(() => { this.ahora = new Date(); }, 30000);
             if (this.d.urlDatos) {
-                setInterval(() => { if (!document.hidden) this.refrescar(false); }, 60000);
+                setInterval(() => { if (!document.hidden) this.refrescar(false); }, 15000);
+                window.addEventListener('mt:cambio', () => { if (!document.hidden) this.refrescar(false); });
                 document.addEventListener('visibilitychange', () => { if (!document.hidden) this.refrescar(false); });
             }
         },

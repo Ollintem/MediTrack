@@ -22,6 +22,9 @@
                     <div class="rx-doc-p">
                         <p><span>Paciente</span><b x-text="sel.paciente"></b><em x-show="sel.edad !== null" x-text="sel.edad + ' años'"></em></p>
                         <p class="rx-alg" x-show="sel.alergias.length"><i class="bi bi-exclamation-triangle-fill"></i><span x-text="'Alergias: ' + sel.alergias.join(', ')"></span></p>
+                        <dl class="rx-doc-sv t" x-show="sel.signos.length" aria-label="Signos vitales">
+                            <template x-for="s in sel.signos" :key="s.t"><div><dt x-text="s.t"></dt><dd x-text="s.v"></dd></div></template>
+                        </dl>
                         <p><span>Diagnóstico</span><b class="rx-dx" x-text="sel.diagnostico"></b></p>
                     </div>
                     <div class="rx-doc-rx">
@@ -39,7 +42,7 @@
                     <footer class="rx-doc-f">
                         <i></i>
                         <b x-text="sel.medico ? 'Dr(a). ' + sel.medico : 'Médico tratante'"></b>
-                        <small x-text="sel.cedula ? 'Cédula ' + sel.cedula : 'Firma y sello'"></small>
+                        <small x-text="'Cédula profesional: ' + (sel.cedula || 'no registrada')"></small>
                     </footer>
                 </div>
             </template>
@@ -96,11 +99,39 @@
                         <div class="rx-lista" x-show="popMed" x-cloak>
                             <template x-for="m in MED" :key="'m' + m.id">
                                 <button type="button" :class="{ 'on': String(m.id) === String(form.personal_id) }" @click="form.personal_id = String(m.id); popMed = false; errores.personal_id = ''">
-                                    <b x-text="m.nombre"></b><small x-text="m.especialidad || 'Médico'"></small>
+                                    <b x-text="m.nombre"></b><small x-text="(m.especialidad || 'Médico') + ' · ' + (m.cedula ? 'Cédula ' + m.cedula : 'Sin cédula')"></small>
                                 </button>
                             </template>
                         </div>
+                        <p class="rx-ced t" x-show="medicoForm && medicoForm.cedula" x-text="'Cédula profesional: ' + (medicoForm ? medicoForm.cedula : '')"></p>
+                        <p class="rx-ced falta" x-show="medicoForm && !medicoForm.cedula"><i class="bi bi-exclamation-triangle"></i><span>Este médico no tiene cédula registrada y así saldrá en la receta. Captúrala en Personal.</span></p>
                         <small x-show="errores.personal_id" x-text="errores.personal_id"></small>
+                    </div>
+
+                    <!-- Signos vitales -->
+                    <div class="rx-campo" :class="{ 'mal': errores.signos }">
+                        <span>Signos vitales <em x-text="signosFijos ? '(de la consulta)' : '(opcional, salen en la receta)'"></em></span>
+                        <dl class="rx-doc-sv t" x-show="signosFijos">
+                            <template x-for="s in (signosFijos || [])" :key="'sf' + s.t"><div><dt x-text="s.t"></dt><dd x-text="s.v"></dd></div></template>
+                        </dl>
+                        <div class="rx-sv" x-show="!signosFijos">
+                            <div class="rx-sv-c">
+                                <span>Presión (mmHg)</span>
+                                <div class="rx-sv-pa">
+                                    <input type="text" inputmode="numeric" maxlength="3" class="t" x-model="form.signos.pa_sistolica" @input="errores.signos = ''" placeholder="120" aria-label="Presión sistólica" :tabindex="editando ? 0 : -1">
+                                    <b>/</b>
+                                    <input type="text" inputmode="numeric" maxlength="3" class="t" x-model="form.signos.pa_diastolica" @input="errores.signos = ''" placeholder="80" aria-label="Presión diastólica" :tabindex="editando ? 0 : -1">
+                                </div>
+                            </div>
+                            <template x-for="s in SIGNOS" :key="'sv' + s.k">
+                                <label class="rx-sv-c">
+                                    <span x-text="s.t + ' (' + s.u + ')'"></span>
+                                    <input type="text" :inputmode="s.dec ? 'decimal' : 'numeric'" maxlength="5" class="t" x-model="form.signos[s.k]" @input="errores.signos = ''" :placeholder="s.ej" :tabindex="editando ? 0 : -1">
+                                </label>
+                            </template>
+                            <div class="rx-sv-c"><span>IMC</span><output class="t" x-text="imcForm || '—'"></output></div>
+                        </div>
+                        <small x-show="errores.signos" x-text="errores.signos"></small>
                     </div>
 
                     <!-- Diagnóstico -->

@@ -574,6 +574,7 @@ function modPersonal() {
 
         init() {
             this.$watch('sel', () => window.mtRefresca && mtRefresca('.pe-frente .pe-fr'));
+            window.mtOcupado = () => this.editando || this.guardando;   // actualización automática
             const u = new URLSearchParams(location.search);
             this.sel = this.P.find(p => String(p.id) === u.get('p')) || this.P.find(p => p.soyYo) || this.P[0] || null;
             if (u.get('nuevo') && this.PUEDE.crear) this.$nextTick(() => this.nueva());

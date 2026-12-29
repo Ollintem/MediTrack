@@ -34,6 +34,12 @@ class Personal extends Model
         'fecha_ingreso'    => 'date',
     ];
 
+    /** Cédula profesional: la que se captura en el módulo de Personal (campo rut); numero_registro es el dato antiguo. */
+    public function getCedulaAttribute(): ?string
+    {
+        return trim((string) $this->rut) ?: (trim((string) $this->numero_registro) ?: null);
+    }
+
     public function usuario()
     {
         return $this->belongsTo(User::class, 'user_id');

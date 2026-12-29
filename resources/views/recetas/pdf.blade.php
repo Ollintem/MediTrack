@@ -47,18 +47,18 @@
 </head>
 <body>
     @php
-        $personalReceta = $receta->personal ?? (auth()->user()->personal ?? null);
-        $medico = $personalReceta->nombre_completo ?? (auth()->user()->name ?? 'Médico tratante');
-        $cedula = $personalReceta->numero_registro ?? $personalReceta->rut ?? null;
+        // Siempre el médico de la receta: nunca el nombre ni la cédula de quien la imprime
+        $personalReceta = $receta->personal;
+        $medico = $personalReceta->nombre_completo ?? 'Médico tratante';
+        $textoCedula = 'Cédula profesional: ' . ($personalReceta?->cedula ?? 'no registrada');
         $pac = $receta->paciente;
         $edad = null;
         if ($pac && !empty($pac->fecha_nacimiento)) {
             try { $edad = \Carbon\Carbon::parse($pac->fecha_nacimiento)->age; } catch (\Throwable $e) {}
         }
         $alergias = $pac ? $pac->alergias->pluck('descripcion')->filter()->implode(', ') : '';
-        $sv = $signos ?? $receta->signoVital;
+        $sv = !empty($signos) ? $signos->paraReceta() : [];
         $fecha = \Carbon\Carbon::parse($receta->fecha_emision ?? $receta->created_at)->locale('es');
-        $num = fn ($v) => $v === null ? null : rtrim(rtrim(number_format((float) $v, 1, '.', ''), '0'), '.');
     @endphp
 
     <div class="banda"></div>
@@ -92,24 +92,18 @@
         </tr>
         <tr>
             <td class="et">Médico</td>
-            <td class="val" colspan="2">{{ $medico }}</td>
+            <td class="val">{{ $medico }}</td>
+            <td class="val-n">{{ $textoCedula }}</td>
         </tr>
     </table>
     @if($alergias)
         <div class="alergia">ALERGIAS: {{ mb_strtoupper($alergias, 'UTF-8') }}</div>
     @endif
 
-    @if($sv && ($sv->pa_sistolica || $sv->frecuencia_cardiaca || $sv->temperatura || $sv->peso_kg || $sv->saturacion_oxigeno))
+    @if($sv)
         <table class="signos">
             <tr>
-                @if($sv->pa_sistolica)<td>Presión<b>{{ $num($sv->pa_sistolica) }}/{{ $num($sv->pa_diastolica) ?? '—' }}</b></td>@endif
-                @if($sv->frecuencia_cardiaca)<td>F. cardiaca<b>{{ $num($sv->frecuencia_cardiaca) }} lpm</b></td>@endif
-                @if($sv->frecuencia_respiratoria)<td>F. respiratoria<b>{{ $num($sv->frecuencia_respiratoria) }} rpm</b></td>@endif
-                @if($sv->temperatura)<td>Temperatura<b>{{ $num($sv->temperatura) }} °C</b></td>@endif
-                @if($sv->saturacion_oxigeno)<td>SpO2<b>{{ $num($sv->saturacion_oxigeno) }} %</b></td>@endif
-                @if($sv->peso_kg)<td>Peso<b>{{ $num($sv->peso_kg) }} kg</b></td>@endif
-                @if($sv->talla_cm)<td>Talla<b>{{ $num($sv->talla_cm) }} cm</b></td>@endif
-                @if($sv->imc)<td>IMC<b>{{ $num($sv->imc) }}</b></td>@endif
+                @foreach($sv as $x)<td>{{ $x['t'] }}<b>{{ $x['v'] }}</b></td>@endforeach
             </tr>
         </table>
     @endif
@@ -149,7 +143,7 @@
         </div>
         <div class="firma-l"></div>
         <b>{{ $medico }}</b>
-        <small>{{ $cedula ? 'Cédula profesional ' . $cedula : 'Cédula profesional en trámite' }}</small>
+        <small>{{ $textoCedula }}</small>
         <small>Firma del médico tratante</small>
     </div>
 

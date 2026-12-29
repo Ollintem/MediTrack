@@ -210,6 +210,17 @@
 .rx-lista small { grid-column: 1; font-size: 11.5px; color: var(--media); }
 .rx-lista small.agotado { color: var(--ambar); }
 .rx-lista em { grid-column: 2; grid-row: 1 / 3; align-self: center; font-style: normal; font-size: 11.5px; font-weight: 650; color: var(--rosa); background: var(--rosav); border-radius: 999px; padding: 1px 8px; }
+.rx-doc-sv { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--niebla); }
+.rx-doc-sv dt { font-size: 11.5px; color: var(--media); }
+.rx-doc-sv dd { margin: 0; font: 600 13px var(--mono); color: var(--tinta); }
+.rx-sv { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px 10px; }
+.rx-sv-c { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.rx-sv-c > span { font-size: 12px; color: var(--media); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rx-sv-c output { height: 40px; display: flex; align-items: center; padding: 0 10px; border-radius: 10px; background: var(--niebla); font-weight: 600; color: var(--tinta); }
+.rx-sv-pa { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; }
+.rx-campo .rx-sv-pa input { padding: 0 6px; text-align: center; }
+.rx-ced { font-size: 12.5px; color: var(--media); }
+.rx-ced.falta { display: flex; gap: 6px; color: var(--ambar); font-weight: 600; }
 .rx-alg-f { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px; background: var(--rosav); color: var(--rosa); font-size: 12.5px; font-weight: 650; text-transform: uppercase; }
 .rx-cons { border: 1px solid var(--linea); border-radius: 12px; background: var(--papel); padding: 8px 12px; font-size: 13px; }
 .rx-cons button { display: flex; align-items: center; justify-content: space-between; width: 100%; background: none; font-weight: 600; color: var(--cred); }
@@ -292,11 +303,20 @@ function modRecetas() {
     const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
     const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     let uid = 0;
+    const SIGNOS_VACIOS = { pa_sistolica: '', pa_diastolica: '', frecuencia_cardiaca: '', frecuencia_respiratoria: '', temperatura: '', saturacion_oxigeno: '', peso_kg: '', talla_cm: '' };
+    const NOMBRE_SIGNO = { pa_sistolica: 'la presión sistólica', pa_diastolica: 'la presión diastólica', frecuencia_cardiaca: 'la frecuencia cardiaca', frecuencia_respiratoria: 'la frecuencia respiratoria', temperatura: 'la temperatura', saturacion_oxigeno: 'la saturación', peso_kg: 'el peso', talla_cm: 'la talla' };
+    // '' → null; '36,5' → 36.5; cualquier otra cosa → NaN
+    const numero = v => { const t = String(v ?? '').trim().replace(',', '.'); return t === '' ? null : (/^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN); };
     const medVacio = (m = {}) => ({ uid: ++uid, nombre: m.medicamento || m.nombre || '', dosis: m.dosis || '', frecuencia: m.frecuencia || '', duracion: m.duracion || '', sug: false });
 
     return {
         R: D.recetas || [], PAC: D.pacientes || [], MED: D.medicos || [], PROD: D.productos || [], PREFILL: D.prefill, CLINICA: D.clinica || { nombre: 'MediTrack' },
         PUEDE: D.puede || {},   // crear / eliminar según el rol
+        SIGNOS: [
+            { k: 'frecuencia_cardiaca', t: 'F. cardiaca', u: 'lpm', ej: '72' }, { k: 'frecuencia_respiratoria', t: 'F. respirat.', u: 'rpm', ej: '16' },
+            { k: 'temperatura', t: 'Temperatura', u: '°C', ej: '36.6', dec: true }, { k: 'saturacion_oxigeno', t: 'SpO2', u: '%', ej: '98' },
+            { k: 'peso_kg', t: 'Peso', u: 'kg', ej: '70.5', dec: true }, { k: 'talla_cm', t: 'Talla', u: 'cm', ej: '168' },
+        ],
         hoy: iso(new Date()), q: '', sel: null,
         editando: false, guardando: false, form: {}, errores: {}, mensajeForm: '',
         bPac: { q: '', abierto: false, i: 0 }, popMed: false, verResumen: false,
@@ -304,6 +324,10 @@ function modRecetas() {
         init() {
             this.$watch('sel', () => window.mtRefresca && mtRefresca('.rx-papel .rx-doc'));
             this.sel = this.R[0] || null;
+            // Actualización automática: no recargar con el formulario abierto y volver a la receta elegida
+            window.mtOcupado = () => this.editando || this.guardando;
+            window.mtAntesDeRecargar = () => { if (this.sel) sessionStorage.setItem('rx-sel', this.sel.id); };
+            try { const id = sessionStorage.getItem('rx-sel'); sessionStorage.removeItem('rx-sel'); this.sel = (id && this.R.find(r => String(r.id) === id)) || this.sel; } catch (e) {}
             this.form = this.formNuevo();
             if (this.PREFILL) {
                 this.form = this.formNuevo({ paciente_id: String(this.PREFILL.paciente_id), personal_id: this.PREFILL.personal_id ? String(this.PREFILL.personal_id) : '', diagnostico: this.PREFILL.diagnostico || '', consulta_id: this.PREFILL.consulta_id });
@@ -346,7 +370,7 @@ function modRecetas() {
 
         /* ---------- Formulario ---------- */
         formNuevo(d = {}) {
-            return Object.assign({ paciente_id: '', personal_id: D.medicoActual ? String(D.medicoActual) : (this.MED.length === 1 ? String(this.MED[0].id) : ''), diagnostico: '', indicaciones_generales: '', consulta_id: null, medicamentos: [medVacio()] }, d);
+            return Object.assign({ paciente_id: '', personal_id: D.medicoActual ? String(D.medicoActual) : (this.MED.length === 1 ? String(this.MED[0].id) : ''), diagnostico: '', indicaciones_generales: '', consulta_id: null, medicamentos: [medVacio()], signos: { ...SIGNOS_VACIOS } }, d);
         },
         nueva() { if (this.editando) return; this.form = this.formNuevo(); this.abrirForm(); },
         duplicar(r) {
@@ -373,6 +397,19 @@ function modRecetas() {
             return (q ? this.PAC.filter(p => norm(p.nombre + ' ' + (p.curp || '')).includes(q)) : this.PAC).slice(0, 8);
         },
         elegirPaciente(p) { this.form.paciente_id = String(p.id); this.bPac = { q: '', abierto: false, i: 0 }; this.errores.paciente_id = ''; },
+        get medicoForm() { return this.MED.find(x => String(x.id) === String(this.form.personal_id)) || null; },
+        // Signos ya tomados en la consulta de la que viene la receta
+        get signosFijos() { return this.form.consulta_id && this.PREFILL ? this.PREFILL.signos : null; },
+        get imcForm() { const s = this.form.signos || {}, p = numero(s.peso_kg), t = numero(s.talla_cm); return p && t ? (p / Math.pow(t / 100, 2)).toFixed(1) : ''; },
+        errorSignos() {
+            if (this.signosFijos) return '';
+            const s = this.form.signos;
+            for (const k of Object.keys(SIGNOS_VACIOS)) {
+                const v = numero(s[k]), [min, max] = D.rangos[k];
+                if (v !== null && !(v >= min && v <= max)) return 'Revisa ' + NOMBRE_SIGNO[k] + ': debe estar entre ' + min + ' y ' + max + '.';
+            }
+            return (numero(s.pa_sistolica) === null) !== (numero(s.pa_diastolica) === null) ? 'Escribe los dos valores de la presión.' : '';
+        },
         get alergiasForm() { const p = this.PAC.find(x => String(x.id) === String(this.form.paciente_id)); return p ? p.alergias : []; },
         alergiaDe(nombre) {
             const n = norm(nombre); if (n.length < 3) return '';
@@ -395,6 +432,7 @@ function modRecetas() {
             if (!f.personal_id) e.personal_id = 'Elige al médico que firma la receta.';
             if (!String(f.diagnostico).trim()) e.diagnostico = 'Escribe el diagnóstico.';
             if (!meds.length) e.medicamentos = 'Agrega al menos un medicamento.';
+            const mal = this.errorSignos(); if (mal) e.signos = mal;
             this.errores = e;
             if (Object.keys(e).length) { this.mensajeForm = 'Revisa los datos marcados.'; window.mtSacudir && mtSacudir('.rx-form-c'); return; }
             if (this.hayAlertaAlergia) {
@@ -406,7 +444,7 @@ function modRecetas() {
                 const r = await fetch(URL, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-CSRF-TOKEN': CSRF },
-                    body: JSON.stringify({ paciente_id: f.paciente_id, personal_id: f.personal_id || null, diagnostico: f.diagnostico, indicaciones_generales: f.indicaciones_generales, consulta_id: f.consulta_id, medicamentos: meds.map(m => ({ nombre: m.nombre, dosis: m.dosis, frecuencia: m.frecuencia, duracion: m.duracion })) })
+                    body: JSON.stringify({ paciente_id: f.paciente_id, personal_id: f.personal_id || null, diagnostico: f.diagnostico, indicaciones_generales: f.indicaciones_generales, consulta_id: f.consulta_id, signos: this.signosFijos ? null : Object.fromEntries(Object.keys(SIGNOS_VACIOS).map(k => [k, numero(f.signos[k])])), medicamentos: meds.map(m => ({ nombre: m.nombre, dosis: m.dosis, frecuencia: m.frecuencia, duracion: m.duracion })) })
                 });
                 const d = await r.json().catch(() => ({}));
                 if (r.status === 422) {

@@ -31,6 +31,34 @@ class MovimientoCaja extends Model
                      ->where('concepto', 'not like', self::PREFIJO_CIERRE . '%');
     }
 
+    /**
+     * Última apertura, último cierre y si hay un turno abierto (la apertura es posterior al cierre).
+     * Regla única para Caja (cobrar, abrir, cerrar) y POS (generar tickets).
+     */
+    public static function estadoCaja(): array
+    {
+        $apertura = self::where('tipo', 'Ingreso')
+            ->where('concepto', self::CONCEPTO_APERTURA)
+            ->latest('id') // por id: dos movimientos en el mismo segundo no se confunden
+            ->first();
+
+        $cierre = self::where('tipo', 'Egreso')
+            ->where('concepto', 'like', self::PREFIJO_CIERRE . '%')
+            ->latest('id')
+            ->first();
+
+        return [
+            'apertura' => $apertura,
+            'cierre'   => $cierre,
+            'abierta'  => $apertura && (!$cierre || $apertura->id > $cierre->id),
+        ];
+    }
+
+    public static function cajaAbierta(): bool
+    {
+        return self::estadoCaja()['abierta'];
+    }
+
     // Relación con el ticket de venta (opcional)
     public function ticket()
     {

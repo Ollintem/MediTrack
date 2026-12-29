@@ -324,6 +324,9 @@
 
   if(!P.length&&!PUEDE.crear)$('#cvActs').style.display='none';
   pintarFrente(actual);pintarTodo();
+  // Actualización automática: no recargar con el formulario abierto y volver al mismo expediente
+  window.mtOcupado=()=>editando||guardando;
+  window.mtAntesDeRecargar=()=>{if(actual)history.replaceState(null,'',location.pathname+'?p='+actual.id)};
   // Llegadas desde la búsqueda global (Ctrl+K): ?p=ID abre ese expediente, ?nuevo=1 emite una credencial
   if(URLP.has('p')||URLP.has('nuevo')){
     if(URLP.has('nuevo')&&PUEDE.crear)setTimeout(()=>nuevo(),reduce?0:250);

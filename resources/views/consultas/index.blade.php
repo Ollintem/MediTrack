@@ -458,6 +458,13 @@ function modConsultas() {
                 if (enCurso) this.abrirCita(enCurso.cita_id);
             });
             setInterval(() => { this.ahora = Date.now(); const h = iso(new Date()); if (h !== this.hoy) this.hoy = h; }, 1000);
+            // Datos nuevos sin recargar; la consulta que se está capturando no se toca
+            window.mtRefrescar = async () => {
+                if (this.ocupado || this.guardando) return null;
+                await this.cargarSemana(true);
+                if (this.sel && !this.editable && this.cargado) await this.abrirCita(this.sel.cita_id, true);
+                return true;
+            };
             setInterval(() => { if (!document.hidden) this.cargarSemana(true); }, 60000);
             setInterval(() => { if (this.sucio && this.editable && !this.ocupado) this.guardar(false, true); }, 30000);
             window.addEventListener('beforeunload', e => { if (this.sucio && this.editable) { e.preventDefault(); e.returnValue = ''; } });
@@ -595,9 +602,9 @@ function modConsultas() {
             return out;
         },
 
-        async abrirCita(id) {
-            this.enfoque = true;
-            if (this.sel && this.sel.cita_id === id) return;
+        async abrirCita(id, refrescar = false) {
+            if (!refrescar) this.enfoque = true;
+            if (!refrescar && this.sel && this.sel.cita_id === id) return;
             if (this.sucio && this.editable) await this.guardar(false, true);
             let c = this.semana.find(x => x.cita_id === id);
             this.cargado = false; this.errorDx = false;

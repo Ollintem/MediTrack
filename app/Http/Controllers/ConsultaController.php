@@ -450,18 +450,8 @@ class ConsultaController extends Controller
             'piel_faneras'       => 'nullable|string|max:2000',
             'neurologico'        => 'nullable|string|max:2000',
             'notas_generales'    => 'nullable|string|max:5000',
-            'signos'                          => 'nullable|array',
-            'signos.pa_sistolica'             => 'nullable|numeric|between:40,300',
-            'signos.pa_diastolica'            => 'nullable|numeric|between:20,200',
-            'signos.frecuencia_cardiaca'      => 'nullable|numeric|between:20,250',
-            'signos.frecuencia_respiratoria'  => 'nullable|numeric|between:4,80',
-            'signos.temperatura'              => 'nullable|numeric|between:30,45',
-            'signos.saturacion_oxigeno'       => 'nullable|numeric|between:50,100',
-            'signos.peso_kg'                  => 'nullable|numeric|between:0.5,400',
-            'signos.talla_cm'                 => 'nullable|numeric|between:30,250',
-            'signos.glucosa_sangre'           => 'nullable|numeric|between:10,900',
-            'signos.nivel_dolor'              => 'nullable|integer|between:0,10',
-        ], [
+            'signos.nivel_dolor' => 'nullable|integer|between:0,10',
+        ] + SignosVitales::reglas(), [
             'signos.*.between' => 'Un signo vital está fuera del rango posible. Revísalo.',
             'signos.*.numeric' => 'Los signos vitales deben ser números.',
         ]);
@@ -511,7 +501,7 @@ class ConsultaController extends Controller
                     $signos->all() + [
                         'paciente_id'    => $cita->paciente_id,
                         'fecha_registro' => now(),
-                        'imc'            => ($peso && $talla) ? round($peso / pow($talla / 100, 2), 1) : null,
+                        'imc'            => SignosVitales::calcularImc($peso, $talla),
                     ]
                 );
             }

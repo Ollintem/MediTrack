@@ -488,9 +488,10 @@ function modConsultorios() {
             if (window.ResizeObserver) new ResizeObserver(ajustar).observe(this.$refs.lienzo);
             else window.addEventListener('resize', ajustar);
 
-            // Estado en vivo (cada 15 s con la pestaña visible)
+            // Estado en vivo (cada 8 s con la pestaña visible, y al guardar algo en otra pestaña)
             this.sincronizar();
-            setInterval(() => { if (!document.hidden && !this.arrastre && !this.editando) this.sincronizar(); }, 15000);
+            setInterval(() => { if (!document.hidden && !this.arrastre && !this.editando) this.sincronizar(); }, 8000);
+            window.addEventListener('mt:cambio', () => { if (!document.hidden && !this.arrastre && !this.editando) this.sincronizar(); });
             document.addEventListener('visibilitychange', () => { if (!document.hidden) this.sincronizar(); });
         },
 

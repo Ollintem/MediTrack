@@ -418,6 +418,7 @@ function modRoles() {
 
         init() {
             this.$watch('sel', () => window.mtRefresca && mtRefresca('.rl-panel'));
+            window.mtOcupado = () => this.editando || this.guardando;   // actualización automática
             const u = new URLSearchParams(location.search);
             this.sel = this.roles.find(r => String(r.id) === u.get('r')) || this.roles.find(r => this.esMio(r)) || this.roles[0] || null;
             if (D.exito) setTimeout(() => aviso(D.exito), 300);
